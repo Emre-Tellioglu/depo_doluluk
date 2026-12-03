@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Su Seviyesi</title>
+</head>
+<body>
+    <h1>Su Seviyesi Verileri</h1>
+    <table border="1">
+        <tr>
+            <th>Tarih</th>
+            <th>Mesafe (cm)</th>
+        </tr>
+        {% for veri in veriler %}
+        <tr>
+            <td>{{ veri.tarih }}</td>
+            <td>{{ veri.mesafe }}</td>
+        </tr>
+        {% endfor %}
+    </table>
+</body>
+</html>

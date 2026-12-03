@@ -1,0 +1,193 @@
+from flask import Flask, request, render_template_string, jsonify
+from pyngrok import ngrok
+import json
+import datetime
+
+app = Flask(__name__)
+
+tank_height = None
+latest_distance = None
+data_points = []
+
+HTML_TEMPLATE = """
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Depo Su Seviyesi</title>
+    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f4f6f8;
+            margin: 20px;
+            color: #333;
+        }
+        h2, h3 {
+            color: #2c3e50;
+        }
+        form {
+            margin-bottom: 20px;
+        }
+        input[type="number"] {
+            padding: 8px;
+            margin-right: 10px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+        }
+        button {
+            padding: 8px 16px;
+            background-color: #3498db;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        button:hover {
+            background-color: #2980b9;
+        }
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin-top: 15px;
+            background-color: #fff;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        th, td {
+            padding: 10px 15px;
+            border: 1px solid #ddd;
+            text-align: center;
+        }
+        th {
+            background-color: #3498db;
+            color: white;
+        }
+        tr:nth-child(even) {
+            background-color: #f2f2f2;
+        }
+        #chart {
+            margin-top: 30px;
+            padding: 20px;
+            background-color: #fff;
+            border: 2px solid #3498db;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+<body>
+    <h2>Depo Su Seviyesi Takibi</h2>
+    <form method="POST" action="/set_height">
+        Depo Yüksekliğini Girin (cm): <input type="number" name="height" required>
+        <button type="submit">Ayarla</button>
+    </form>
+    <hr>
+    <h3>Son Ölçüm:</h3>
+    {% if tank_height and latest_distance %}
+        <p>Depo Yüksekliği: <strong>{{ tank_height }}</strong> cm</p>
+        <p>Ölçülen Mesafe: <strong>{{ latest_distance }}</strong> cm</p>
+        <p><strong>Doluluk: %{{ percentage }}</strong></p>
+    {% else %}
+        <p>Henüz veri girilmedi.</p>
+    {% endif %}
+
+    <h3>Ölçüm Verileri</h3>
+    <table>
+        <tr>
+            <th>Zaman</th>
+            <th>Mesafe (cm)</th>
+            <th>Doluluk (%)</th>
+        </tr>
+        {% for entry in data_points %}
+            <tr>
+                <td>{{ entry['time'] }}</td>
+                <td>{{ entry['distance'] }}</td>
+                <td>{{ entry['fill_percentage'] }}</td>
+            </tr>
+        {% endfor %}
+    </table>
+
+    <hr>
+    <h3>Grafik</h3>
+    <div id="chart"></div>
+
+    <script>
+        function fetchData() {
+            $.get('/get_data', function(data) {
+                var timestamps = data.timestamps;
+                var distances = data.distances;
+
+                var trace = {
+                    x: timestamps,
+                    y: distances,
+                    type: 'scatter',
+                    mode: 'lines+markers',
+                    line: { color: '#3498db' }
+                };
+
+                var layout = {
+                    title: 'Depo Su Seviyesi Zaman Grafiği',
+                    xaxis: { title: 'Zaman' },
+                    yaxis: { title: 'Mesafe (cm)' }
+                };
+
+                Plotly.newPlot('chart', [trace], layout);
+            });
+        }
+
+        $(document).ready(function() {
+            fetchData();
+            setInterval(fetchData, 5000);
+        });
+    </script>
+</body>
+</html>
+"""
+
+@app.route('/', methods=['GET'])
+def index():
+    if tank_height and latest_distance:
+        filled = tank_height - latest_distance
+        percentage = max(0, min(100, int((filled / tank_height) * 100)))
+    else:
+        percentage = None
+
+    return render_template_string(HTML_TEMPLATE,
+                                  tank_height=tank_height,
+                                  latest_distance=latest_distance,
+                                  percentage=percentage,
+                                  data_points=data_points)
+
+@app.route('/set_height', methods=['POST'])
+def set_height():
+    global tank_height
+    tank_height = int(request.form['height'])
+    return ('Yükseklik ayarlandı. <a href="/">Geri dön</a>')
+
+@app.route('/get_data', methods=['GET'])
+def get_data():
+    timestamps = [entry['time'] for entry in data_points]
+    distances = [entry['distance'] for entry in data_points]
+    return jsonify({'timestamps': timestamps, 'distances': distances})
+
+@app.route('/send_data', methods=['POST'])
+def receive_data():
+    global latest_distance
+    data = request.get_json()
+    latest_distance = float(data.get('distance'))
+
+    if tank_height is not None:
+        filled = tank_height - latest_distance
+        percentage = max(0, min(100, int((filled / tank_height) * 100)))
+        time_stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        data_points.append({
+            'time': time_stamp,
+            'distance': latest_distance,
+            'fill_percentage': percentage
+        })
+
+    return {'status': 'ok'}
+
+if __name__ == '__main__':
+    public_url = ngrok.connect(5000)
+    print("Genel erişim URL'si:", public_url)
+    app.run(port=5000)
